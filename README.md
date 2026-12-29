@@ -57,3 +57,7 @@ The rules that decide who matches and what counts as a blink are written in C# a
 - `macos/display`: draws the panels on the lock screen
 - `macos/DESIGN.md`: why it works the way it does
 - `windows`: the Windows version
+
+## Licence
+
+Blink is open source under the [MIT licence](LICENSE). The logo is not covered, because it is based on the Tovex mark.
