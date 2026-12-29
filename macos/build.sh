@@ -74,7 +74,11 @@ build_both() {
 case "${1:-install}" in
   check) build_both ;;
   display) build_display; install_display ;;
-  install) build_both; install_display; install_app; open "$app" ;;
+  install)
+    build_both; install_display; install_app
+    # Until macOS lists the app as running, `open` would start a second copy instead of showing its window.
+    for try in {1..50}; do [ -n "$(lsappinfo find bundleid=cc.tovex.blink)" ] && break; sleep 0.2; done
+    open "$app" ;;
   remove)
     for label in cc.tovex.blink cc.tovex.blink.display; do stop "$label"; rm -f "$agents/$label.plist"; done
     security delete-generic-password -s cc.tovex.blink >/dev/null 2>&1 || true

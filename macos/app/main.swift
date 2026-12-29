@@ -493,7 +493,7 @@ struct SetupView: View {
         let saved = i < model.scans.count, old = model.isOld && i == 0, next = i == model.scans.count && !model.isOld
         let hint = ["Take this one in good light", "For example in dim light", "For example with glasses"][i]
         let detail = saved ? model.scans[i].date.map { "Saved " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "Saved" : old ? "Saved by the version before this one" : hint
-        return Row(done: saved, title: "Face scan \(i + 1)", detail: detail, button: !model.hasCamera ? nil : old ? "Allow" : saved ? "Scan again" : next ? "Add" : nil) {
+        return Row(done: saved, title: "Face scan \(i + 1)", detail: detail, button: old ? "Allow" : !model.hasCamera ? nil : saved ? "Scan again" : next ? "Add" : nil) {
             if old { model.takeOver() } else { model.take(i) }
         }
     }
@@ -528,7 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         watcher.start()
         if Vault.exists, Vault.load() == nil {
             show()
-            model.message = "Blink was updated. Click Allow and type your login password when macOS asks. Your scans stay."
+            model.message = "Click every Allow you see above, and type your login password when macOS asks. Your scans stay."
         } else if !CommandLine.arguments.contains("--background") { show() }
     }
 
