@@ -99,36 +99,35 @@ func passwordIsRight(_ password: String) -> Bool {
 /// so after an update the owner has to allow the new build once.
 /// Keeping them together means nobody can swap in another face without knowing the password.
 enum Vault {
-    private static let blink = "cc.tovex.blink", faceUnlock = "local.face-unlock"  // the app's name until 29 December 2026
-    private static func item(_ name: String) -> [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: name, kSecAttrAccount: NSUserName()] }
+    private static let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "cc.tovex.blink", kSecAttrAccount: NSUserName()]
 
     static func save(_ owner: Owner) -> Bool {
         guard let data = try? JSONEncoder().encode(owner) else { return false }
-        SecItemDelete(item(blink) as CFDictionary)
-        return SecItemAdd(item(blink).merging([kSecAttrLabel: "Blink", kSecValueData: data]) { $1 } as CFDictionary, nil) == errSecSuccess
+        delete()
+        return SecItemAdd(item.merging([kSecAttrLabel: "Blink", kSecValueData: data]) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
-    static func load() -> Owner? { load(blink) }
-    private static func load(_ name: String) -> Owner? {
+    static func load() -> Owner? {
         var found: CFTypeRef?
-        guard SecItemCopyMatching(item(name).merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
+        guard SecItemCopyMatching(item.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
         return try? JSONDecoder().decode(Owner.self, from: data)
     }
 
     /// True also when the item belongs to an older build and cannot be read.
-    static var exists: Bool {
-        [blink, faceUnlock].contains { SecItemCopyMatching(item($0).merging([kSecReturnAttributes: true]) { $1 } as CFDictionary, nil) == errSecSuccess }
-    }
+    static var exists: Bool { SecItemCopyMatching(item.merging([kSecReturnAttributes: true]) { $1 } as CFDictionary, nil) == errSecSuccess }
 
     /// After an update: macOS asks the owner for the login password in its own dialog. If they allow it, the entry is saved
     /// again as this build's own, so nobody is asked at the lock screen. Waits for the dialog, so not on the main thread.
     static func takeOver() -> Bool {
         SecKeychainSetUserInteractionAllowed(true)
         defer { SecKeychainSetUserInteractionAllowed(false) }
-        guard let owner = load() ?? load(faceUnlock), save(owner), load() != nil else { return false }
-        SecItemDelete(item(faceUnlock) as CFDictionary)  // not before the scans are safe under the new name
-        return true
+        return load().map(save) ?? false
     }
 
-    static func delete() { for name in [blink, faceUnlock] { SecItemDelete(item(name) as CFDictionary) } }
+    /// Not with SecItemDelete: once the app has moved to another folder, that leaves the entry where it is.
+    static func delete() {
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(item.merging([kSecReturnRef: true]) { $1 } as CFDictionary, &found) == errSecSuccess else { return }
+        SecKeychainItemDelete(found as! SecKeychainItem)
+    }
 }
