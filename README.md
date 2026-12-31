@@ -13,7 +13,7 @@ Blink unlocks your computer when you look at it and blink.
 
 ## What it does on a Mac
 
-Lock the Mac and the screen goes dark after about 3 seconds. When you touch the trackpad or press a key, the screen lights up and the camera looks for you for up to 10 seconds. If your face matches a saved scan and you blink, Blink types your login password at the lock screen.
+Lock the Mac and the screen goes dark after about 3 seconds. When you touch the trackpad or press a key, the screen lights up and the camera looks for you for up to 10 seconds. If your face matches a saved scan and you blink, Blink types your login password at the lock screen. The camera goes off when nobody has touched the locked Mac for 20 seconds.
 
 A small panel under the camera shows what is happening. Another one under the clock shows the battery.
 

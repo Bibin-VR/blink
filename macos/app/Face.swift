@@ -177,6 +177,8 @@ struct Judge {
     private var nearest = 0  // the scan that looks most like this face
     private(set) var knownAfter: Double?  // seconds until the face was known, for the log
     private var light = 0.0  // how bright the pictures are, for the log
+    private let asked = Date()  // when the camera was asked for pictures
+    private var cameraTook: Double?  // seconds until the first one came, for the log
 
     init(owner: Owner, limit: Double) { (self.owner, self.limit) = (owner, limit) }
 
@@ -191,6 +193,7 @@ struct Judge {
     }
 
     mutating func look(at image: CVPixelBuffer, with reader: FaceReader, _ time: Double) -> Phase {
+        cameraTook = cameraTook ?? -asked.timeIntervalSinceNow
         light = light == 0 ? brightness(image) : light * 0.9 + brightness(image) * 0.1
         guard let reading = reader.read(image, describe: { self.wantsPrint($0) }) else { return .looking }
         let phase = add(reading, at: time)
@@ -231,7 +234,8 @@ struct Judge {
     /// Someone was there, and not just passing by: about a second of pictures with a face.
     var sawSomeone: Bool { faces >= 15 }
     var numbers: String {
-        String(format: "closest %.2f to scan %d of %d, limit %.2f, eyes %.2f, narrowest %.2f, closed below %.2f, light %.0f%%", closest, nearest + 1, owner.scans.count, limit, level, narrowest, owner.scans[nearest].closedBelow, light * 100)
+        String(format: "closest %.2f to scan %d of %d, limit %.2f, eyes %.2f, narrowest %.2f, closed below %.2f, light %.0f%%, ", closest, nearest + 1, owner.scans.count, limit, level, narrowest, owner.scans[nearest].closedBelow, light * 100)
+            + (cameraTook.map { String(format: "camera after %.1f s", $0) } ?? "no picture came")
     }
 }
 

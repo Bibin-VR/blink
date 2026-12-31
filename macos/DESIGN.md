@@ -10,7 +10,7 @@ The password is typed only while the lock screen is up, so it cannot land in ano
 
 A look starts when someone touches the trackpad, presses a key or opens the lid. Blink does not look by itself, because then the Mac would unlock again while its owner is still sitting there. For the same reason it waits until nobody has touched the Mac for a moment after locking.
 
-The camera stays on while the Mac is locked. From cold it needs about 2 seconds for the first picture, and when it is on, a look starts in 0.2 seconds. A switch in the window turns this off. After 3 failed looks Blink stops until you unlock the normal way.
+The camera goes off once nobody has touched the locked Mac for 20 seconds, and the next touch starts it together with the screen. From cold it needs about 2 seconds for the first picture, and the screen takes more than a second of that to light up. Within the 20 seconds a look starts in 0.2 seconds. With the switch in the window off, the camera is on only during a look. After 3 failed looks Blink stops until you unlock the normal way.
 
 The camera sometimes hangs just after the screen comes on. After 1 second without a picture, Blink connects to it again.
 
@@ -37,6 +37,7 @@ It draws above the lock screen in a window-server space, using private SkyLight 
 ```
 defaults write cc.tovex.blink limit 0.2   # stricter matching; it can never be looser than 0.30
 defaults write cc.tovex.blink dark 3      # seconds after locking until the screen is switched off
+defaults write cc.tovex.blink wait 30     # seconds without a touch until the camera is switched off
 ```
 
 The log is `~/Library/Logs/blink.log`. It has distances and times, and never the password or a picture.

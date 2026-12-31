@@ -14,11 +14,14 @@ enum Settings {
         get { UserDefaults.standard.object(forKey: "on") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "on") }
     }
-    /// Keep the camera on while the Mac is locked. Without it, every look starts with a wait of 1.7 seconds.
+    /// Keep the camera on for a while after locking and after every touch. Without it, every look starts with a wait of 1.7 seconds.
     static var ready: Bool {
         get { UserDefaults.standard.object(forKey: "ready") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "ready") }
     }
+    /// Seconds without a touch until the camera is switched off. The next touch starts it again, together with the screen.
+    /// `defaults write cc.tovex.blink wait 30` changes it.
+    static var wait: Double { UserDefaults.standard.object(forKey: "wait") as? Double ?? 20 }
     /// Seconds after locking until the screen is switched off, which takes 0.7 seconds more.
     /// `defaults write cc.tovex.blink dark 3` changes it; 5 or more leaves it to macOS.
     static var dark: Double { UserDefaults.standard.object(forKey: "dark") as? Double ?? 2 }
@@ -86,6 +89,7 @@ final class Watcher: NSObject {
     private let wave = Wave()
     private var lid: Lid?
     private var ticker: Timer?  // runs only while locked
+    private var alert: NSObjectProtocol?  // while locked, keeps macOS from slowing this app down, or it could miss a touch
     private var look: Look?, looks = 0
     private var fails = 0, touch = Touch(), typedAt: Date?, refused = false, keysAtLock: UInt32 = 0
     private var wokeAt = Date.distantPast, problem: String?, reconnects = 0
@@ -110,6 +114,7 @@ final class Watcher: NSObject {
         (fails, touch, typedAt, keysAtLock, reconnects) = (0, Touch(), nil, keysPressed(), 0)
         problem = findProblem()
         if let problem = problem { note("locked, but I cannot look: \(problem)") }
+        alert = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Waiting for a touch")
         ticker?.invalidate()
         ticker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         DispatchQueue.global().async { FaceReader.warmUp() }
@@ -138,7 +143,7 @@ final class Watcher: NSObject {
         }
         wave.hide(after: typedAt == nil ? 0 : 0.5)
         ticker?.invalidate()
-        (ticker, typedAt, look, wokeAt) = (nil, nil, nil, .distantPast)
+        (ticker, alert, typedAt, look, wokeAt) = (nil, nil, nil, nil, .distantPast)
         settle()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             guard self.ticker == nil else { return }  // locked again already
@@ -173,10 +178,10 @@ final class Watcher: NSObject {
         camera = FaceCamera()
     }
 
-    /// Between looks, the camera stays on only while the Mac is locked and it should be ready for the next one.
+    /// Between looks, the camera stays on only while the Mac is locked and someone touched it a moment ago.
     private func settle() {
         guard look == nil else { return }
-        if ticker != nil, typedAt == nil, fails < 3, problem == nil, Settings.on, Settings.ready, Lid.isOpen { camera.on() } else { camera.stop() }
+        if ticker != nil, typedAt == nil, fails < 3, problem == nil, Settings.on, Settings.ready, untouchedFor() < Settings.wait, Lid.isOpen { camera.on() } else { camera.stop() }
     }
 
     private func keysPressed() -> UInt32 { CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown) }
@@ -218,6 +223,8 @@ final class Watcher: NSObject {
         } else if touched {
             reconnects = 0
             begin()
+        } else if untouchedFor() >= Settings.wait, camera.isOn {
+            settle()
         }
     }
 
@@ -479,8 +486,8 @@ struct SetupView: View {
         Divider()
         Toggle("Unlock with my face", isOn: $model.on).disabled(!complete)
         VStack(alignment: .leading, spacing: 1) {
-            Toggle("Keep the camera ready while locked", isOn: $model.ready).disabled(!complete || !model.on)
-            Text("Faster, but the green light stays on until you unlock.").font(.callout).foregroundColor(.secondary).padding(.leading, 20)
+            Toggle("Keep the camera ready for \(Int(Settings.wait)) seconds after locking", isOn: $model.ready).disabled(!complete || !model.on)
+            Text("Faster if you come right back. Later, a touch starts it.").font(.callout).foregroundColor(.secondary).padding(.leading, 20)
         }
         HStack {
             Button("Try it", action: model.tryIt).disabled(!model.hasCamera || !model.isSetUp)
