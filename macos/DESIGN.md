@@ -12,7 +12,9 @@ A look starts when someone touches the trackpad, presses a key or opens the lid.
 
 The camera goes off once nobody has touched the locked Mac for 20 seconds, and the next touch starts it together with the screen. From cold it needs about 2 seconds for the first picture, and the screen takes more than a second of that to light up. Within the 20 seconds a look starts in 0.2 seconds. With the switch in the window off, the camera is on only during a look. After 3 failed looks Blink stops until you unlock the normal way.
 
-The camera sometimes hangs just after the screen comes on. After 1 second without a picture, Blink connects to it again.
+Blink takes the pictures in the camera's own format and reads them in plain memory. Otherwise macOS passes every picture through the graphics chip. Once, just after the screen came on, the pictures got stuck on that way for seconds.
+
+If no picture comes for 1 second, Blink connects to the camera again. The first picture gets 3 seconds, or 5 when the lid has just been opened, because the camera wakes up later then.
 
 ## Matching
 

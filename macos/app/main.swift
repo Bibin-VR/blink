@@ -92,7 +92,7 @@ final class Watcher: NSObject {
     private var alert: NSObjectProtocol?  // while locked, keeps macOS from slowing this app down, or it could miss a touch
     private var look: Look?, looks = 0
     private var fails = 0, touch = Touch(), typedAt: Date?, refused = false, keysAtLock: UInt32 = 0
-    private var wokeAt = Date.distantPast, problem: String?, reconnects = 0
+    private var wokeAt = Date.distantPast, openedAt = Date.distantPast, problem: String?, reconnects = 0
     private var darkening: Timer?, darkenedAt = Date.distantPast
 
     func start() {
@@ -103,7 +103,8 @@ final class Watcher: NSObject {
         workspace.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(sleeps), name: NSWorkspace.willSleepNotification, object: nil)
         lid = Lid { [weak self] open in
-            if open { self?.woke() } else { self?.settle() }
+            guard let self = self else { return }
+            if open { self.openedAt = Date(); self.woke() } else { self.settle() }
         }
         note("started: \(findProblem() ?? "ready"), lid \(lid?.works == true ? "watched" : "NOT watched")")
         if isLocked() { locked() }
@@ -198,9 +199,9 @@ final class Watcher: NSObject {
             wave.set(.sorry("Password not accepted"))
             wave.hide(after: 2)
             (typedAt, refused, fails) = (nil, true, 3)
-        } else if camera.isStuck, reconnects < 3, Lid.isOpen {
+        } else if reconnects < 3, Lid.isOpen, let silence = camera.silence(firstWithin: openedAt.timeIntervalSinceNow > -10 ? 5 : 3) {
             reconnects += 1
-            note("the camera hung: connecting to it again")
+            note("\(silence): connecting to the camera again")
             let looking = look != nil
             look = nil
             camera.stop()
@@ -631,11 +632,13 @@ func check() {
     expect(scan.step == .done && scan.closedBelow > 0.15 && scan.closedBelow < 0.25, "three blinks finish the scan")
     for kind in [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_422YpCbCr8, kCVPixelFormatType_422YpCbCr8_yuvs, kCVPixelFormatType_32BGRA] {
         var made: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 64, 64, kind, nil, &made)
+        CVPixelBufferCreate(nil, 64, 64, kind, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
         CVPixelBufferLockBaseAddress(made!, [])
         let mixed = kind == kCVPixelFormatType_422YpCbCr8, planar = CVPixelBufferGetPlaneCount(made!) > 0  // 51 is a fifth of full brightness
         let bytes = (planar ? CVPixelBufferGetBaseAddressOfPlane(made!, 0) : CVPixelBufferGetBaseAddress(made!))!.assumingMemoryBound(to: UInt8.self)
         for i in 0..<64 * (planar ? CVPixelBufferGetBytesPerRowOfPlane(made!, 0) : CVPixelBufferGetBytesPerRow(made!)) { bytes[i] = planar || kind == kCVPixelFormatType_32BGRA || (i % 2 == 1) == mixed ? 51 : 200 }
+        let same = plain(made!)
+        expect(same.map { CVPixelBufferGetIOSurface($0) == nil && abs(brightness($0) - 0.2) < 0.001 } == true, "Vision gets the same picture, out of reach of the graphics chip")
         CVPixelBufferUnlockBaseAddress(made!, [])
         expect(abs(brightness(made!) - 0.2) < 0.001, "the brightness of a picture, in every format a camera may use")
     }

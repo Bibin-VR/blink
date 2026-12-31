@@ -78,6 +78,23 @@ func center(_ p: [CGPoint]) -> CGPoint {
     CGPoint(x: p.map(\.x).reduce(0, +) / CGFloat(p.count), y: p.map(\.y).reduce(0, +) / CGFloat(p.count))
 }
 
+/// The same picture in plain memory. Vision would otherwise shrink it on the graphics chip, which can take seconds just after
+/// the screen comes on. Nothing is copied, so `image` has to stay locked for as long as the result is used.
+func plain(_ image: CVPixelBuffer) -> CVPixelBuffer? {
+    let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image), format = CVPixelBufferGetPixelFormatType(image)
+    let planes = 0..<CVPixelBufferGetPlaneCount(image)
+    var same: CVPixelBuffer?
+    if planes.isEmpty, let bytes = CVPixelBufferGetBaseAddress(image) {
+        CVPixelBufferCreateWithBytes(nil, width, height, format, bytes, CVPixelBufferGetBytesPerRow(image), nil, nil, nil, &same)
+    } else {
+        var bytes = planes.map { CVPixelBufferGetBaseAddressOfPlane(image, $0) }, rows = planes.map { CVPixelBufferGetBytesPerRowOfPlane(image, $0) }
+        var widths = planes.map { CVPixelBufferGetWidthOfPlane(image, $0) }, heights = planes.map { CVPixelBufferGetHeightOfPlane(image, $0) }
+        CVPixelBufferCreateWithPlanarBytes(nil, width, height, format, nil, 0, planes.count, &bytes, &widths, &heights, &rows, nil, nil, nil, &same)
+    }
+    if let same = same { CVBufferPropagateAttachments(image, same) }
+    return same
+}
+
 /// Reads the nearest face in a run of pictures. Finding a face takes 75 ms on this Mac, so it is found once and then
 /// followed, which takes 25 ms. Describing it takes 40 ms more, so that happens only when asked for.
 /// It all runs on the processor, which is faster here than the graphics chip and does not switch the second one on.
@@ -97,7 +114,9 @@ final class FaceReader {
 
     /// `wanted` gets the openness of the eyes and says whether to describe the face as well.
     func read(_ image: CVPixelBuffer, describe wanted: (Double) -> Bool) -> FaceReading? {
-        let handler = VNImageRequestHandler(cvPixelBuffer: image)
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        let handler = VNImageRequestHandler(cvPixelBuffer: plain(image) ?? image)
         if next == nil {
             let find = VNDetectFaceRectanglesRequest()
             find.usesCPUOnly = true
@@ -234,7 +253,7 @@ struct Judge {
     /// Someone was there, and not just passing by: about a second of pictures with a face.
     var sawSomeone: Bool { faces >= 15 }
     var numbers: String {
-        String(format: "closest %.2f to scan %d of %d, limit %.2f, eyes %.2f, narrowest %.2f, closed below %.2f, light %.0f%%, ", closest, nearest + 1, owner.scans.count, limit, level, narrowest, owner.scans[nearest].closedBelow, light * 100)
+        String(format: "%d faces, %d matched, closest %.2f to scan %d of %d, limit %.2f, eyes %.2f, narrowest %.2f, closed below %.2f, light %.0f%%, ", faces, matches, closest, nearest + 1, owner.scans.count, limit, level, narrowest, owner.scans[nearest].closedBelow, light * 100)
             + (cameraTook.map { String(format: "camera after %.1f s", $0) } ?? "no picture came")
     }
 }
@@ -286,7 +305,7 @@ final class FaceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var onPicture: ((FaceReader, CVPixelBuffer, Double) -> Void)?, reader = FaceReader()  // used on the pictures queue only
     private let guardian = NSLock()
     private var heard: Date?  // when the last picture came, or when the camera was switched on
-    private var seen = false, reading = false  // a picture has come since it was switched on; one is being read right now
+    private var came = 0, reading = false  // pictures since it was switched on; one is being read right now
 
     /// Gets the camera ready without switching it on. Returns false without permission or a camera.
     @discardableResult func prepare(preview wanted: Bool = false) -> Bool {
@@ -294,6 +313,7 @@ final class FaceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard session.inputs.isEmpty else { return true }
         let output = AVCaptureVideoDataOutput()
         output.setSampleBufferDelegate(self, queue: pictures)
+        output.videoSettings = [:]  // the camera's own format; for any other, macOS converts every picture on the graphics chip (see `plain`)
         guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified),
               let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input), session.canAddOutput(output) else { return false }
         session.beginConfiguration()
@@ -308,15 +328,16 @@ final class FaceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 
     var isOn: Bool { session.isRunning }
-    /// It is on, but no pictures come. The first one takes 2 seconds and the rest come 30 times a second, but the camera
-    /// sometimes hangs just after the screen comes on.
-    var isStuck: Bool {
+    /// It is on, but no pictures come: says so for the log, or returns nil. The first one takes 1.7 seconds, or 3 when the
+    /// lid has just been opened, because the camera wakes up late then. The rest come 30 times a second.
+    func silence(firstWithin patience: Double) -> String? {
         guardian.lock(); defer { guardian.unlock() }
-        return heard.map { !reading && -$0.timeIntervalSinceNow > (seen ? 1 : 3) } ?? false
+        guard let heard = heard, !reading, -heard.timeIntervalSinceNow > (came > 0 ? 1 : patience) else { return nil }
+        return String(format: "no picture for %.1f s, %d came before", -heard.timeIntervalSinceNow, came)
     }
     private func hear(_ time: Date?, ifSilent: Bool = false) {
         guardian.lock(); defer { guardian.unlock() }
-        if !(ifSilent && heard != nil) { (heard, seen) = (time, false) }
+        if !(ifSilent && heard != nil) { (heard, came) = (time, 0) }
     }
 
     /// Switches the camera on. It needs 1.7 seconds for the first picture. Pictures are ignored until someone watches.
@@ -350,7 +371,7 @@ final class FaceCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     func captureOutput(_: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from _: AVCaptureConnection) {
         guardian.lock()
-        if heard != nil { (heard, seen, reading) = (Date(), true, true) }
+        if heard != nil { (heard, came, reading) = (Date(), came + 1, true) }
         guardian.unlock()
         defer {
             guardian.lock()
